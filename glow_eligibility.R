@@ -999,6 +999,12 @@ switch_dates <- njh_bx_analysis |>
 # Actually couldn't this be the analysis dataset for obj 1 and used for querying baseline?
 # patient_id, initiation_date, switchstop_date (pre), index_date + 12 months
 
+load(here::here("datasets", "biologic_data_uk.Rdata"))
+load(here::here("datasets", "biologic_data_prt.Rdata"))
+load(here::here("datasets", "biologic_data_ita.Rdata"))
+load(here::here("datasets", "biologic_data_njh.Rdata"))
+load(here::here("datasets", "biologic_data_isar.RData"))
+
 get_eligible <- function(df) {
   return(
     df |>
