@@ -97,7 +97,8 @@ filenames |>
   )
 
 ### SRD v1 biologic data ----
-source("biologics.R")
+# source("biologics.R")
+load(here::here("datasets", "biologic_data_isar.RData"))
 
 ## QISAR2 ----
 # See "isar_srd" scripts
@@ -114,7 +115,7 @@ prt <- new.env()
 load(here::here("datasets", "qisar2_srd_prt.Rdata"), envir = prt)
 njh <- new.env()
 # See "isar_srd/assemble_research_datasets_njh.R"
-load(here::here("datasets", "qisar2_srd_njh.Rdata"))
+load(here::here("datasets", "qisar2_srd_njh.Rdata"), envir = njh)
 
 ### QISAR2 biologic data ----
 # 1) Creates biologics analysis dataset and flag eligible patients
