@@ -262,7 +262,7 @@ isar_bx_cln_exclusions <- isar$patient_labelled |>
     exclusions_table = case_when(
       exclusions == "No biologic information" ~ "No biologic information",
       exclusions ==
-        "Under-18 at baseline, 12 months prior to initiation" ~ "Under-18",
+        "Under-18 at baseline, 12 months prior to initiation" ~ "Under 18 years-old",
       exclusions == "Non-biologic naive" ~ "Non-biologic naive",
       exclusions ==
         "Started biologic before 2016" ~ "Started biologic before 2016",
@@ -274,7 +274,7 @@ isar_bx_cln_exclusions <- isar$patient_labelled |>
       factor(
         levels = c(
           "No biologic information",
-          "Under-18",
+          "Under 18 years-old",
           "Non-biologic naive",
           "Data queries",
           "Started biologic before 2016",
