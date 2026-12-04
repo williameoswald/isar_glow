@@ -434,6 +434,7 @@ bl_allergens <- allergens_labelled |>
       label = "Any Positive Allergen Test"
     )
   )
+
 ## Medications ----
 # LTOCS use, LTOCS daily dose, LAMA, LTRA, Theophylline, Macrolide
 meds <- bind_rows(
@@ -555,9 +556,16 @@ glow_baseline <- list(
     country_short_list = case_when(
       n() < 150 ~ "Other",
       TRUE ~ country
+    ),
+    setting = case_when(
+      country %in% c("USA", "Ireland") ~ setting,
+      .default = country
     )
   ) |>
-  ungroup()
+  ungroup() |>
+  mutate(
+    follow_up_mos = interval(bx_initiation_date.x, last_visit_date) / months(1)
+  )
 
 # Add labels and definitions to biomarkers and meds
 
