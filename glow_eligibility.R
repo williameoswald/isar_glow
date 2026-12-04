@@ -679,6 +679,8 @@ prt_bx_analysis |>
 # No revised SRD dataset yet
 load(here::here("datasets", "qisar2_srd_njh.Rdata"))
 
+# 20261203 - revised exclusions to drop those with missing start dates, as these are missing for the time to event analysis
+
 # bx_cln now called njh_biologics, removed exclusions steps to make study agnostic and match others
 # njh_bx_cln_exclusions now contains same exclusions
 ## Exclusions ----
@@ -752,7 +754,7 @@ njh_bx_cln_exclusions <- njh_patients |>
       any(
         month(bx_start_date) == 1 & day(bx_start_date) == 1
       ) ~ "Unreliable start date - Imputed",
-      # any(is.na(start_date)) ~ "Missing a biologic initiation date", #Comment out this line and in factor below to get 20261015 feasibility number
+      any(is.na(bx_start_date)) ~ "Missing a biologic initiation date", #Comment out this line and in factor below to get 20261015 feasibility number
       .default = NA_character_
     ) |>
       factor(
@@ -765,8 +767,8 @@ njh_bx_cln_exclusions <- njh_patients |>
           "No start or end dates provided",
           "No start dates provided",
           "Unreliable start date - Reported",
-          "Unreliable start date - Imputed"
-          # "Missing a biologic initiation date" #Comment out this line and in factor below to get 20261015 feasibility number
+          "Unreliable start date - Imputed",
+          "Missing a biologic initiation date" #Comment out this line and in factor below to get 20261015 feasibility number
         )
       ),
     .by = patient_id
@@ -781,7 +783,7 @@ njh_bx_cln_exclusions |>
 # 20261015 - refined to use 3 months' follow-up as minimum for Obj1
 
 # Defines all eligible biologic patients for further analysis
-patients <- njh_bx_cln_exclusions |>
+njh_bx_patients <- njh_bx_cln_exclusions |>
   # Keep one row per excluded patient
   filter_out(
     when_all(!is.na(exclusions), row_number() > 1),
@@ -821,7 +823,7 @@ patients <- njh_bx_cln_exclusions |>
           "No start dates provided",
           "Unreliable start date - Reported",
           "Unreliable start date - Imputed",
-          # "Missing a biologic initiation date",
+          "Missing a biologic initiation date",
           "Started first biologic before first observation",
           "Duplicated start date - multiple biologic",
           "<3 months post-initiation follow-up"
@@ -841,13 +843,13 @@ patients <- njh_bx_cln_exclusions |>
       exclusions ==
         "<3 months post-initiation follow-up" ~ "<3 months post-initiation follow-up",
       is.na(exclusions) ~ "Eligible",
-      .default = "Data queries pending"
+      .default = "Data queries"
     ) |>
       factor(
         levels = c(
           "Under 18 years-old",
           "Non-biologic naive",
-          "Data queries pending",
+          "Data queries",
           "Started biologic before 2016",
           "<3 months post-initiation follow-up",
           "Eligible"
@@ -869,10 +871,10 @@ patients <- njh_bx_cln_exclusions |>
 
 ### Table ----
 # Aligns with earlier number
-patients |>
+njh_bx_patients |>
   tabyl(exclusions) |>
   adorn_totals()
-patients |>
+njh_bx_patients |>
   tabyl(exclusions_table) |>
   adorn_totals()
 
@@ -882,7 +884,7 @@ patients |>
   kable() |>
   kable_styling()
 
-index_dates <- patients |>
+index_dates <- njh_bx_patients |>
   # Restrict to eligible for obj1
   filter(is.na(exclusions)) |>
   select(patient_id, bx_initiation_date = index_date)
@@ -963,7 +965,7 @@ njh_bx_analysis |>
 ### Save ----
 save(
   njh_bx_cln_exclusions,
-  patients,
+  njh_bx_patients,
   njh_bx_analysis,
   file = here::here("datasets", "biologic_data_njh.Rdata")
 )
@@ -1080,6 +1082,9 @@ eligible <- bind_rows(
 
 # Eligible numbers pretty close to previous ones with some new exclusions (<18 for NJH & ISAR)
 eligible |>
+  tabyl(eligible_fup, outcome)
+
+eligible |>
   tabyl(eligible_fup, outcome, data_capture_system) |>
   adorn_totals("row")
 
@@ -1087,3 +1092,6 @@ eligible |>
   filter(data_capture_system == "Bespoke") |>
   tabyl(eligible_fup, outcome, country) |>
   adorn_totals("row")
+
+eligible |>
+  tabyl(eligible_fup)
