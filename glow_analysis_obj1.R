@@ -122,8 +122,8 @@ table_vars <- c(
   "bx_initiation_age_cat",
   "gender",
   "bx_initiation_date.x",
-  "bx_name_short",
   "bx_type",
+  "bx_name_short",
   # "ethnicity",
   # "smoking_status",
   # "bmi",
@@ -1456,6 +1456,7 @@ km_plot <- function(
   table = TRUE,
   bx = TRUE,
   max_year = 5,
+  max_prob = 0.5,
   save = F
 ) {
   fit_name <- deparse(substitute(fit))
@@ -1518,17 +1519,18 @@ km_plot <- function(
   plot <- plot +
     theme_ggsurvfit_KMunicate() +
     # Restrict to first five years
-    coord_cartesian(xlim = c(0, max_year), ylim = c(0, 1)) +
+    coord_cartesian(xlim = c(0, max_year + 1e-6), ylim = c(0, max_prob)) +
     scale_x_continuous(
       # expand = expansion(mult = c(0.02, 0)),
-      limits = c(0, max_year),
-      breaks = seq(0, max_year, by = 1),
+      # limits = c(0, max_year + 1e-6),
+      breaks = c(0, (1:5) + 1e-6), # Add tiny amount to breaks to print n.risk after t = 1, etc.
+      labels = seq(0, max_year, by = 1) # Display t = 1, 2, etc.
       # labels = 1:5
     ) +
     scale_y_continuous(
       expand = c(0, 0),
-      limits = c(0, 1),
-      breaks = seq(0, 1, by = .1),
+      limits = c(0, max_prob),
+      breaks = seq(0, max_prob, by = .1),
       labels = scales::label_percent()
     ) +
     theme(
@@ -1574,12 +1576,14 @@ km_plot <- function(
 }
 
 ## Overall ----
-km_switch_overall <- survfit2(
+km_switch_overall <- survfit(
   Surv(time_to_switch, switch) ~ 1,
   data = df_survival
 )
-# Landmark analysis of survival probabilities at each year
-summary(km_switch_overall, times = c(1, 2, 3, 4, 5))
+# Cumulative incidence/probability at each year,
+# same estimates with correction but n.risk makes sense
+summary(km_switch_overall, times = (1:5) + 1e-6) # "correct" n.risk
+summary(km_switch_overall, times = (1:5))
 
 km_switch_overall_plot <- km_plot(km_switch_overall, "risk", save = T)
 km_switch_overall_plot
@@ -1590,8 +1594,11 @@ km_switch_by_year <- survfit2(
   Surv(time_to_switch, switch) ~ bx_initiation_year_cat2,
   data = df_survival
 )
-# Landmark analysis of survival probabilities at each year
-summary(km_switch_by_year, times = c(1, 2, 3, 4, 5))
+# Cumulative incidence/probability at each year,
+# same estimates with correction but n.risk makes sense
+summary(km_switch_by_year, times = (1:5) + 1e-6) # "correct" n.risk
+summary(km_switch_by_year, times = (1:5))
+
 # Log rank test
 survdiff(
   Surv(time_to_switch, switch) ~ bx_initiation_year_cat2,
@@ -1611,8 +1618,11 @@ km_switch_by_biologic <- survfit2(
   Surv(time_to_switch, switch) ~ bx_initiation_name,
   data = df_survival
 )
-# Landmark analysis of survival probabilities at each year
-summary(km_switch_by_biologic, times = c(1, 2, 3, 4, 5))
+# Cumulative incidence/probability at each year,
+# same estimates with correction but n.risk makes sense
+summary(km_switch_by_biologic, times = (1:5) + 1e-6) # "correct" n.risk
+summary(km_switch_by_biologic, times = (1:5))
+
 # Log rank test
 survdiff(
   Surv(time_to_switch, switch) ~ bx_initiation_name,
@@ -1628,7 +1638,6 @@ km_switch_by_biologic_plot <- km_plot(
 )
 km_switch_by_biologic_plot
 
-
 ## Country ----
 # Combined earlier year groups as no difference
 km_switch_by_country <- survfit2(
@@ -1636,11 +1645,13 @@ km_switch_by_country <- survfit2(
   data = df_survival
 )
 
-# Landmark switch probability ----
+# Cumulative switch incidence ----
+# Revised table function prints NE when CIs are non-estimable AND
+# blanks rows where extend = F in original summary tables meant data not available
 make_table5_surv <- function(df) {
-  df |>
+  tbl <- df |>
     tbl_survfit(
-      times = c(1:5),
+      times = 1:5, # don't present n.risk for this table, so use times w/o adjustment
       type = "risk",
       estimate_fun = \(x) style_number(100 * x, digits = 1),
       label_header = "**Year {time}**",
@@ -1649,6 +1660,42 @@ make_table5_surv <- function(df) {
         bx_initiation_year_cat2 = "Year of biologic initiation"
       )
     )
+
+  has_strata <- !is.null(df$strata)
+  all_labels <- if (has_strata) {
+    str_remove(names(df$strata), "^[^=]+=")
+  } else {
+    "Overall"
+  }
+
+  # Rows that exist with extend = FALSE = stratum/year combinations with data
+  lookup <- summary(df, times = 1:5, extend = FALSE, data.frame = TRUE) |>
+    mutate(
+      label = if (has_strata) {
+        str_remove(as.character(strata), "^[^=]+=")
+      } else {
+        "Overall"
+      },
+      stat = paste0("stat_", time),
+      ne = near(surv, 0) | near(surv, 1) # risk of 0% or 100%
+    ) |>
+    select(label, stat, ne)
+
+  tbl |>
+    modify_table_body(\(x) {
+      known <- x$label %in% all_labels
+      for (j in 1:5) {
+        cn <- paste0("stat_", j) #current column
+        lk <- lookup[lookup$stat == cn, ] #lookup row for current column
+        # modify column
+        x[[cn]] <- case_when(
+          known & !(x$label %in% lk$label) ~ "", # no data
+          x$label %in% lk$label[lk$ne] ~ sub("\\(.*\\)", "(NE, NE)", x[[cn]]), # CI not estimable
+          .default = x[[cn]]
+        )
+      }
+      x
+    })
 }
 
 table5 <- tbl_stack(
@@ -1659,41 +1706,124 @@ table5 <- tbl_stack(
     km_switch_by_country
   ) |>
     map(\(fit) make_table5_surv(fit))
-)
+) |>
+  modify_abbreviation("NE = non-estimable confidence interval bound.") |>
+  modify_source_note(
+    "Blank cells have no patients at end of specified interval."
+  )
+table5
 
 table5 |>
   as_flex_table() |>
-  flextable::save_as_docx(path = here::here("report", "table5_landmark.docx"))
+  flextable::save_as_docx(
+    path = here::here("report", "table5_cumulative_incidence.docx")
+  )
+
+# Check table against summary
+summary(
+  km_switch_by_country,
+  times = 1:5 + 1e-5,
+  extend = F, # Drops timepoints with n.risk == 0
+  data.frame = TRUE
+) |>
+  mutate(
+    cum_events = cumsum(n.event),
+    no_ci = cum_events == 0 | n.risk == 0, # CI not meaningful
+    prob = 1 - surv,
+    prob_lower = if_else(no_ci, NA_real_, 1 - upper),
+    prob_upper = if_else(no_ci, NA_real_, 1 - lower),
+    .by = strata
+  ) |>
+  mutate(
+    time = factor(time, levels = c(1, 2, 3, 4, 5))
+  ) |>
+  # select(strata, time, surv, std.err, contains("prob"), cum_events, no_ci) |>
+  filter(str_detect(strata, "Estonia"))
 
 # Switch frequency by country ----
 # By country to get one year survival probability by country
-s <- summary(km_switch_by_country, times = c(1, 2, 3, 4, 5))
-
-switch_probs_by_country <- tibble(
-  country = str_remove(as.character(s$strata), "^.*="),
-  time = s$time,
-  n_risk = s$n.risk,
-  n_event = s$n.event,
-  prob = 1 - s$surv,
-  lower = 1 - s$upper,
-  upper = 1 - s$lower
+switch_probs_by_country <- summary(
+  km_switch_by_country,
+  times = 0:5,
+  extend = T,
+  data.frame = TRUE
 ) |>
+  mutate(country = str_remove(strata, "country=")) |>
   mutate(
-    time = factor(time, levels = c(1, 2, 3, 4, 5))
-  )
+    cum_events = cumsum(n.event),
+    no_ci = cum_events == 0 | n.risk == 0, # CI not meaningful, replace with NE
+    prob = 1 - surv,
+    prob_lower = if_else(no_ci, NA_real_, 1 - upper),
+    prob_upper = if_else(no_ci, NA_real_, 1 - lower),
+    .by = country
+  ) |>
+  mutate(
+    time = factor(time, levels = c(0, 1, 2, 3, 4, 5))
+  ) |>
+  # Add adjusted risk table numbers
+  left_join(
+    summary(
+      km_switch_by_country,
+      times = (0:5) + 1e-6,
+      extend = F, # Drops timepoints with n.risk == 0, ie no patients at end of interval
+      data.frame = TRUE
+    ) |>
+      mutate(
+        time = factor(floor(time), levels = c(0, 1, 2, 3, 4, 5)),
+        country = str_remove(strata, "country=")
+      ) |>
+      select(country, time, n.risk, n.event, n.censor, surv, lower, upper) |>
+      rename_with(~ paste0(., "_adj"), -c(time, country)),
+    by = join_by(time, country)
+  ) |>
+  mutate(dropped_row = is.na(n.risk_adj)) |>
+  # Add n.censored n.events AT timepoint, I think this is what dosum does
+  left_join(
+    summary(
+      km_switch_by_country,
+      times = (0:5),
+      extend = T,
+      dosum = F,
+      data.frame = TRUE
+    ) |>
+      mutate(
+        time = factor(floor(time), levels = c(0, 1, 2, 3, 4, 5)),
+        country = str_remove(strata, "country=")
+      ) |>
+      select(country, time, n.event, n.censor) |>
+      rename_with(~ paste0(., "_dosum"), -c(time, country)),
+    by = join_by(time, country)
+  ) |>
+  select(country, everything(), -strata, -cumhaz, -std.chaz)
 
+# Compare against raw data
+switch_probs_by_country |>
+  filter(n.risk != n.risk_adj, surv == surv_adj) |>
+  view()
+tidy(km_switch_by_country) |>
+  filter(when_any(
+    near(time, 0),
+    near(time, 1),
+    near(time, 2),
+    near(time, 3),
+    near(time, 4),
+    near(time, 5)
+  )) |>
+  view()
+
+# Warning about segments with missing values because of NA for CI upper and lower, points still plot
 switch_probs_by_country_plot <- switch_probs_by_country |>
+  filter_out(when_any(time == 0, dropped_row)) |>
   ggplot() +
-  # geom_line(aes(x = country, y = prob, group = time, colour = time)) +
   geom_pointrange(
-    aes(x = time, y = prob, ymin = lower, ymax = upper, colour = time)
-    # colour = "steelblue"
+    aes(x = time, y = prob, ymin = prob_lower, ymax = prob_upper, colour = time)
   ) +
   scale_y_continuous(
     expand = c(0, 0),
     limits = c(0, 1),
     breaks = seq(0, 1, by = .2),
-    labels = scales::label_percent()
+    labels = scales::label_percent(),
+    oob = scales::oob_keep
   ) +
   facet_wrap(
     vars(country),
@@ -1742,6 +1872,65 @@ ggsave(
   bg = "transparent"
 )
 
+# Get country risk table ----
+body <- switch_probs_by_country |>
+  select(country, time, n.risk_adj, n.event_adj, n.censor_adj) |>
+  pivot_longer(
+    names_to = "label",
+    cols = -c(country, time)
+  ) |>
+  mutate(
+    label = case_when(
+      label == "n.risk_adj" ~ "At risk",
+      label == "n.censor_adj" ~ "Censored",
+      label == "n.event_adj" ~ "Events"
+    ) |>
+      factor(levels = c("At risk", "Censored", "Events"))
+  ) |>
+  pivot_wider(
+    id_cols = c(country, label),
+    values_from = value,
+    names_from = time,
+    names_prefix = "Year "
+  ) |>
+  mutate(
+    ord = as.integer(label),
+    label = as.character(label),
+    variable = country,
+    row_type = "level"
+  )
+
+headers <- body |>
+  distinct(country, variable) |>
+  mutate(label = country, row_type = "label", ord = 0L)
+
+year_cols <- names(body)[str_detect(names(body), "^Year")]
+year_headers <- setNames(as.list(paste0("**", year_cols, "**")), year_cols)
+
+## Country risk table ----
+table6 <- bind_rows(headers, body) |>
+  arrange(country, ord) |>
+  select(variable, row_type, label, contains("Year")) |>
+  as_gtsummary() |>
+  modify_column_hide(columns = c(variable, row_type)) |>
+  modify_header(label = "**Country**", !!!year_headers) |>
+  modify_table_styling(
+    columns = label,
+    rows = row_type == "level",
+    indent = 4L
+  ) |>
+  modify_table_styling(
+    columns = contains("Year"),
+    missing_symbol = ""
+  )
+
+table6
+table6 |>
+  as_flex_table() |>
+  flextable::save_as_docx(
+    path = here::here("report", "table6_country_risktable.docx")
+  )
+
 #Get survival times, did not reach 50%
 biologic_switch |>
   tidy() |>
@@ -1757,78 +1946,6 @@ biologic_switch |>
   kable_styling()
 
 # Baseline by initiation year ----
-# Summary table with publication layout
-table_vars <- c(
-  "country_short_list",
-  "bx_initiation_age",
-  "bx_initiation_age_cat",
-  "gender",
-  "bx_initiation_date.x",
-  "bx_name_short",
-  "bx_type",
-  # "ethnicity",
-  # "smoking_status",
-  # "bmi",
-  # "obese",
-  "exac_num_cln",
-  # "ltocs_yn",
-  # "acq_score",
-  "asthma_control",
-  "fev1_GLIgl_pctpred",
-  "fev1_GLIgl_pctpred_cat",
-  "fev1_GLIgl_zscore",
-  "fev1_GLIgl_zscore_cat",
-  "fev1_fvc_ratio",
-  "fev1_fvc_ratio_cat",
-  "asthma_onset",
-  "asthma_onset_cat",
-  "asthma_duration",
-  "asthma_duration_cat",
-  "beos_highest",
-  "beos_highest_cat",
-  "feno_latest",
-  "feno_latest_cat",
-  "ige_latest"
-  # "follow_up_mos"
-  # "allergy",
-  # "eosinophilic_grade",
-  # "ics only_yn",
-  # "icslaba_yn",
-  # "lama_yn",
-  # "ltra_yn",
-  # "theo_yn",
-  # "macrolides_yn",
-  # "allergic_rhinitis",
-  # "crs",
-  # "crswnp",
-  # "ad",
-  # "osteoporosis",
-  # "anxdep"
-)
-
-cont_vars <- c(
-  "bx_initiation_age",
-  "asthma_duration",
-  "asthma_onset",
-  "fev1_GLIgl_pctpred",
-  "fev1_GLIgl_zscore",
-  "fev1_fvc_ratio",
-  "beos_highest",
-  "feno_latest",
-  "ige_latest",
-  "follow_up_mos"
-)
-cat_vars <- c(
-  "bx_initiation_age_cat",
-  "asthma_duration_cat",
-  "fev1_GLIgl_pctpred_cat",
-  "fev1_GLIgl_zscore_cat",
-  "fev1_fvc_ratio_cat",
-  "asthma_onset_cat",
-  "beos_highest_cat",
-  "feno_latest_cat"
-)
-
 baseline_table_by_year <- glow_baseline |>
   mutate(
     bx_initiation_year = year(bx_initiation_date.x),
@@ -1910,78 +2027,6 @@ baseline_table_by_year |>
   )
 
 # Baseline by outcome ----
-# Summary table with publication layout
-table_vars <- c(
-  "country_short_list",
-  "bx_initiation_age",
-  "bx_initiation_age_cat",
-  "gender",
-  "bx_initiation_date.x",
-  "bx_name_short",
-  "bx_type",
-  # "ethnicity",
-  # "smoking_status",
-  # "bmi",
-  # "obese",
-  "exac_num_cln",
-  # "ltocs_yn",
-  # "acq_score",
-  "asthma_control",
-  "fev1_GLIgl_pctpred",
-  "fev1_GLIgl_pctpred_cat",
-  "fev1_GLIgl_zscore",
-  "fev1_GLIgl_zscore_cat",
-  "fev1_fvc_ratio",
-  "fev1_fvc_ratio_cat",
-  "asthma_onset",
-  "asthma_onset_cat",
-  "asthma_duration",
-  "asthma_duration_cat",
-  "beos_highest",
-  "beos_highest_cat",
-  "feno_latest",
-  "feno_latest_cat",
-  "ige_latest"
-  # "follow_up_mos"
-  # "allergy",
-  # "eosinophilic_grade",
-  # "ics only_yn",
-  # "icslaba_yn",
-  # "lama_yn",
-  # "ltra_yn",
-  # "theo_yn",
-  # "macrolides_yn",
-  # "allergic_rhinitis",
-  # "crs",
-  # "crswnp",
-  # "ad",
-  # "osteoporosis",
-  # "anxdep"
-)
-
-cont_vars <- c(
-  "bx_initiation_age",
-  "asthma_duration",
-  "asthma_onset",
-  "fev1_GLIgl_pctpred",
-  "fev1_GLIgl_zscore",
-  "fev1_fvc_ratio",
-  "beos_highest",
-  "feno_latest",
-  "ige_latest",
-  "follow_up_mos"
-)
-cat_vars <- c(
-  "bx_initiation_age_cat",
-  "asthma_duration_cat",
-  "fev1_GLIgl_pctpred_cat",
-  "fev1_GLIgl_zscore_cat",
-  "fev1_fvc_ratio_cat",
-  "asthma_onset_cat",
-  "beos_highest_cat",
-  "feno_latest_cat"
-)
-
 baseline_table_by_outcome <- glow_baseline |>
   tbl_summary(
     include = table_vars,
@@ -2043,6 +2088,7 @@ baseline_table_by_outcome <- glow_baseline |>
     rows = variable == "country_short_list" &
       label == "Other"
   )
+
 # Get list of "Other" countries
 # setdiff(glow_baseline |> distinct(country) |> pull(), glow_baseline |> distinct(country_short_list) |> pull()) |> sort()
 baseline_table_by_outcome
