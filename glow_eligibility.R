@@ -680,13 +680,14 @@ prt_bx_analysis |>
 load(here::here("datasets", "qisar2_srd_njh.Rdata"))
 
 # 20261203 - revised exclusions to drop those with missing start dates, as these are missing for the time to event analysis
+# 20261208 - revised exclusions to left_join to keep ALL patients and flag as non-biologic
 
 # bx_cln now called njh_biologics, removed exclusions steps to make study agnostic and match others
 # njh_bx_cln_exclusions now contains same exclusions
 ## Exclusions ----
 njh_bx_cln_exclusions <- njh_patients |>
   select(patient_id, date_of_birth) |>
-  right_join(
+  left_join(
     njh_biologics |>
       mutate(bx_data = TRUE),
     by = join_by(patient_id)
@@ -727,6 +728,7 @@ njh_bx_cln_exclusions <- njh_patients |>
     first_biologic = bx_start_date == min(bx_start_date),
     follow_up_mos = interval(bx_start_date, last_visit_date) / months(1),
     exclusions = case_when(
+      all(is.na(bx_data)) ~ "No biologic information",
       age_at_baseline <
         18 ~ "Under-18 at baseline, 12 months prior to initiation",
       any(
@@ -759,6 +761,7 @@ njh_bx_cln_exclusions <- njh_patients |>
     ) |>
       factor(
         levels = c(
+          "No biologic information",
           "Under-18 at baseline, 12 months prior to initiation",
           "Started biologic before 2016",
           "Prescribed a biologic only for non-asthma reason",
@@ -815,6 +818,7 @@ njh_bx_patients <- njh_bx_cln_exclusions |>
     ) |>
       factor(
         levels = c(
+          "No biologic information",
           "Under-18 at baseline, 12 months prior to initiation",
           "Started biologic before 2016",
           "Prescribed a biologic only for non-asthma reason",
@@ -830,6 +834,7 @@ njh_bx_patients <- njh_bx_cln_exclusions |>
         )
       ),
     exclusions_table = case_when(
+      exclusions == "No biologic information" ~ "No biologic information",
       exclusions ==
         "Under-18 at baseline, 12 months prior to initiation" ~ "Under 18 years-old",
       exclusions ==
@@ -847,6 +852,7 @@ njh_bx_patients <- njh_bx_cln_exclusions |>
     ) |>
       factor(
         levels = c(
+          "No biologic information",
           "Under 18 years-old",
           "Non-biologic naive",
           "Data queries",
@@ -873,7 +879,8 @@ njh_bx_patients <- njh_bx_cln_exclusions |>
 # Aligns with earlier number
 njh_bx_patients |>
   tabyl(exclusions) |>
-  adorn_totals()
+  adorn_totals() |>
+  arrange(!exclusions_table == "Total")
 njh_bx_patients |>
   tabyl(exclusions_table) |>
   adorn_totals()
